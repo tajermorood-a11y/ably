@@ -25,6 +25,7 @@ function envKey(legacyName: string, collectionName: string): string {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SUPPORT_ROOM_ID = "0c8e778f-568b-4cfe-842f-49ff8239ac8f";
 
 async function publish(ablyKey: string, channel: string, message: Record<string, unknown>) {
   const response = await fetch(
@@ -75,11 +76,25 @@ Deno.serve(async (req: Request) => {
     try { body = await req.json(); } catch { return json({ error: "بيانات الطلب غير صالحة." }, 400); }
     const roomId = String(body?.room_id ?? "").trim();
     const text = String(body?.body ?? "").trim();
-    const recipientId = body?.recipient_id ? String(body.recipient_id).trim() : null;
+    let recipientId = body?.recipient_id ? String(body.recipient_id).trim() : null;
 
     if (!UUID.test(roomId)) return json({ error: "معرّف الغرفة غير صالح." }, 400);
     if (!text || text.length > 4000) return json({ error: "نص الرسالة غير صالح." }, 400);
     if (recipientId && !UUID.test(recipientId)) return json({ error: "معرّف المستلم غير صالح." }, 400);
+
+    const admin = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+
+    // In the dedicated support room, messages sent by members default to a private
+    // message for the support-room owner. The owner can still post room-wide replies.
+    if (roomId === SUPPORT_ROOM_ID && !recipientId) {
+      const { data: supportRoom } = await admin
+        .from("rooms").select("owner_id").eq("id", roomId).maybeSingle();
+      if (supportRoom?.owner_id && supportRoom.owner_id !== user.id) {
+        recipientId = supportRoom.owner_id;
+      }
+    }
 
     // The insert is deliberately performed with the caller's JWT, never the service role.
     // Existing INSERT/SELECT RLS policies remain the authorization boundary.
@@ -115,9 +130,6 @@ Deno.serve(async (req: Request) => {
       channels.add(`user:${user.id}`);
       channels.add(`user:${recipientId}`);
 
-      const admin = createClient(supabaseUrl, serviceRoleKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
       const { data: room } = await admin.from("rooms").select("owner_id").eq("id", roomId).maybeSingle();
       if (room?.owner_id) channels.add(`user:${room.owner_id}`);
       const { data: managers } = await admin.from("room_members")
