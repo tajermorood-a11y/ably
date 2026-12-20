@@ -174,8 +174,8 @@ export default function RoomChat({ roomId, targetMessageId = null }) {
       (status) => {
         if (!active) return;
         if (status === 'SUBSCRIBED') {
-          // أول اشتراك: التحميل الأولي يكفي؛ ما بعده (إعادة اتصال) نسدّ الفجوة
-          if (subscribed.current) catchUp();
+          // سدّ أي فجوة بين التحميل الأولي والاشتراك، وكذلك بعد كل إعادة اتصال.
+          catchUp();
           subscribed.current = true;
         }
       },
