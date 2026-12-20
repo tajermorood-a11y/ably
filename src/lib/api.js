@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SESSION_KEY, SUPABASE_URL, SUPABASE_ANON_KEY } from '../constants/config';
+import { subscribeAblyRoomChatMessages } from './ablyChat';
 
 const AUTH_FUNCTION = 'zikra-username-auth';
 const ROOM_FUNCTION = 'zikra-room-api';
@@ -314,7 +315,7 @@ export const cancelRequest = (id) => roomAction('cancel_request', { request_id: 
 export const reviewRequest = (id, decision) => roomAction('review_request', { request_id: id, decision });
 export const removeMember = (roomId, userId) => roomAction('remove_member', { room_id: roomId, user_id: userId });
 
-const roomChatSelect = () => `id,seq,room_id,sender_id,body,created_at,profiles!room_chat_messages_sender_id_fkey(${profileFields('id,display_name,avatar_id')})`;
+const roomChatSelect = () => `id,seq,room_id,sender_id,recipient_id,body,created_at,profiles!room_chat_messages_sender_id_fkey(${profileFields('id,display_name,avatar_id')})`;
 
 const CHAT_PAGE = 60;
 
@@ -356,65 +357,23 @@ export async function getRoomChatMessage(id) {
   return query(supabase.from('room_chat_messages').select(roomChatSelect()).eq('id', id).maybeSingle());
 }
 
-export async function sendRoomChatMessage(roomId, value) {
+export async function sendRoomChatMessage(roomId, value, recipientId = null) {
   const body = String(value || '').trim();
   if (!body) throw new ApiError('اكتب رسالتك أولاً.');
   if (body.length > 4000) throw new ApiError('الرسالة أطول من الحد المسموح.');
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData?.user) throw new ApiError(MESSAGES.SESSION_INVALID, 'SESSION_INVALID');
-  return query(supabase.from('room_chat_messages').insert({
-    room_id: roomId, sender_id: authData.user.id, body,
-  }).select(roomChatSelect()).single());
+  return invoke('zikra-chat-send', {
+    room_id: roomId,
+    body,
+    recipient_id: recipientId || null,
+  });
 }
 
-// اشتراك Realtime بإدراجات رسائل غرفة واحدة (فلتر room_id، وRLS تقصرها على الأعضاء النشطين).
-// - اسم قناة فريد لكل اشتراك فلا تتصادم اشتراكات مكررة
-// - onStatus('SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED') لسدّ الفجوات بعد كل (إعادة) اشتراك
-// - إن لم تعد القناة إلى SUBSCRIBED خلال 20 ثانية من الخطأ نُنشئ قناة جديدة بدل الانتظار
+// Ably transports room-wide and recipient-only chat events. Supabase remains the
+// durable message store and is queried for catch-up after every reconnect.
 export function subscribeRoomChatMessages(roomId, onMessage, onStatus) {
-  let channel = null;
-  let closed = false;
-  let watchdog = null;
-
-  const drop = () => {
-    if (channel) {
-      const old = channel;
-      channel = null;
-      supabase.removeChannel(old).catch(() => {});
-    }
-  };
-
-  const connect = () => {
-    if (closed) return;
-    const name = `room-chat-${roomId}-${Math.random().toString(36).slice(2, 10)}`;
-    const current = supabase.channel(name)
-      .on('postgres_changes', {
-        event: 'INSERT', schema: 'public', table: 'room_chat_messages',
-        filter: `room_id=eq.${roomId}`,
-      }, (payload) => onMessage?.(payload.new))
-      .subscribe((status) => {
-        if (closed || channel !== current) return;
-        onStatus?.(status);
-        if (status === 'SUBSCRIBED') {
-          if (watchdog) { clearTimeout(watchdog); watchdog = null; }
-        } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status) && !watchdog) {
-          watchdog = setTimeout(() => {
-            watchdog = null;
-            if (closed) return;
-            drop();
-            connect();
-          }, 20000);
-        }
-      });
-    channel = current;
-  };
-
-  connect();
-  return () => {
-    closed = true;
-    if (watchdog) clearTimeout(watchdog);
-    drop();
-  };
+  return subscribeAblyRoomChatMessages(roomId, onMessage, onStatus);
 }
 function parseCaption(caption) {
   const value = String(caption || '');
