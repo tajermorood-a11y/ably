@@ -89,9 +89,13 @@ Deno.serve(async (req: Request) => {
     // In the dedicated support room, messages sent by members default to a private
     // message for the support-room owner. The owner can still post room-wide replies.
     if (roomId === SUPPORT_ROOM_ID && !recipientId) {
-      const { data: supportRoom } = await admin
-        .from("rooms").select("owner_id").eq("id", roomId).maybeSingle();
-      if (supportRoom?.owner_id && supportRoom.owner_id !== user.id) {
+      const [{ data: supportRoom }, { data: senderMembership }] = await Promise.all([
+        admin.from("rooms").select("owner_id").eq("id", roomId).maybeSingle(),
+        admin.from("room_members").select("role").eq("room_id", roomId)
+          .eq("user_id", user.id).eq("status", "active").maybeSingle(),
+      ]);
+      const isSupportManager = ["owner", "moderator"].includes(senderMembership?.role ?? "");
+      if (supportRoom?.owner_id && supportRoom.owner_id !== user.id && !isSupportManager) {
         recipientId = supportRoom.owner_id;
       }
     }
