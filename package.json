@@ -30,7 +30,8 @@
     "react-native-screens": "3.31.1",
     "react-native-svg": "15.2.0",
     "react-native-url-polyfill": "^2.0.0",
-    "zustand": "^4.5.7"
+    "zustand": "^4.5.7",
+    "@ably/pubsub-device": "3.3.0"
   },
   "devDependencies": {
     "@babel/core": "^7.24.0"
