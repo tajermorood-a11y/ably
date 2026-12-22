@@ -9,6 +9,10 @@ const REGISTER_MEDIA_FUNCTION = 'zikra-cloudinary-register-media';
 const DELIVER_MEDIA_FUNCTION = 'zikra-cloudinary-deliver-media';
 const AVATAR_FUNCTION = 'zikra-avatar';
 
+// عرض مؤقت لعدد إعجابات ذكرى محددة في غرفة Mister Johnny.
+const TEMP_LIKE_MEMORY_ID = 'b4047ce6-8057-431c-a3c7-759d7d4e93f1';
+const TEMP_LIKE_DISPLAY_COUNT = 1537532;
+
 // عمود profiles.avatar_url غير موجود في قاعدة البيانات الحية قبل تطبيق الـ migration المقترح.
 // نكتشف وجوده عند بدء التطبيق، فلا نطلبه في أي استعلام إلا إن كان موجوداً (وإلا فشلت كل الاستعلامات).
 let avatarPhotoSupported = false;
@@ -435,7 +439,7 @@ function mapMemory(row, currentUserId) {
     author_name: row.profiles?.display_name || '',
     author_avatar_id: row.profiles?.avatar_id || null,
     media,
-    like_count: reactions.length,
+    like_count: row.id === TEMP_LIKE_MEMORY_ID ? TEMP_LIKE_DISPLAY_COUNT : reactions.length,
     liked: !!reactions.find((r) => r.user_id === currentUserId),
     comment_count: comments.filter((c) => !c.deleted_at).length,
     comments: comments.filter((c) => !c.deleted_at).map((c) => ({ ...c, author: c.is_anonymous ? null : (c.profiles || null),
@@ -518,7 +522,7 @@ export async function toggleLike(memoryId) {
     await query(supabase.from('memory_reactions').insert({ memory_id: memoryId, user_id: authData.user.id, reaction: 'heart' }));
   }
   const rows = await query(supabase.from('memory_reactions').select('id,user_id').eq('memory_id', memoryId));
-  return { liked: !existing, count: rows?.length || 0 };
+  return { liked: !existing, count: memoryId === TEMP_LIKE_MEMORY_ID ? TEMP_LIKE_DISPLAY_COUNT : (rows?.length || 0) };
 }
 
 export async function addComment(memoryId, body, anonymous) {
